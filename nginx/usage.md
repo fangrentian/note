@@ -48,7 +48,7 @@ location ~ .*\.(gif|jpg|jpeg|png|bmp|swf|html|js|css|woff|ttf|ico)$ {
 ```
 
 ## 完整配置示例
-```conf
+```shell
 
 #user  nobody;
 worker_processes  1;
@@ -315,4 +315,207 @@ location /auth/file {
      proxy_set_header Authorization "$auth_token";  # 将Token作为Authorization头发送
  }
 
+```
+
+# 阿里云环境获取真实客户端IP,配置客户IP白名单
+> nginx部署在阿里云ECS上, 客户端通过域名, 负载均衡最后到ECS上的nginx. 链路上可能还有其它环节, 不确定
+
+## 配置获取真实IP
+
+```shell
+http {
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 100.64.0.0/10;
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+    
+    log_format  custom escape=json  '客户端地址: $remote_addr \n '
+                                    '客户端IP列表: $http_x_forwarded_for \n '
+                                    '客户端实际IP: $http_x_real_ip \n ';
+    ...
+}
+```
+
+多次请求后的结果
+
+```log
+    ...
+    客户端地址: 112.124.159.120 
+    客户端IP列表: 218.1.208.210, 112.124.159.120 
+    客户端实际IP: 218.1.208.210 
+    ...
+```
+IP `112.124.159.120` 不知道是哪个环节的, IP`218.1.208.210` 是实际客户端IP, 两种处理方式:
+1. 追加 `set_real_ip_from` 指令, 信任`112.124.159.120`.
+```shell
+http {
+    set_real_ip_from 172.16.0.0/12;
+    set_real_ip_from 100.64.0.0/10;
+    set_real_ip_from 112.124.159.120;
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+    
+    log_format  custom escape=json  '客户端地址: $remote_addr \n '
+                                    '客户端IP列表: $http_x_forwarded_for \n '
+                                    '客户端实际IP: $http_x_real_ip \n ';
+    ...
+}
+```
+2. 既然`X-Real-IP`已经是客户端实际IP, 则直接使用`$http_x_real_ip`即可.
+```shell
+http {
+    set_real_ip_from 172.16.0.0/12;     # 信任 SLB/内网代理
+    set_real_ip_from 100.64.0.0/10;
+    
+    # 信任所有可能的上游代理 IP，包括 WAF 回源 IP 和 SLB
+    # 这里同样需要把 WAF 的回源 IP 段加进来
+    
+    real_ip_header    X-Real-IP;         # 直接改用 X-Real-IP
+    real_ip_recursive off;               # X-Real-IP 通常只包含一个 IP，无需递归
+} 
+```
+
+
+```shell
+http {
+    # ============================================================
+    # 1. 真实 IP 还原：使用 realip 模块替代手动 map
+    # ============================================================
+    # 信任 SLB / 内网代理回源段
+    # 建议先精确到具体 IP，稳定后再收敛网段
+    set_real_ip_from 172.16.0.57;
+    # 如果 SLB 回源 IP 不固定，可放开到网段（范围越大越不安全）
+    # set_real_ip_from 172.16.0.0/12;
+
+    # 阿里云七层SLB（包括ALB/CLB）的回源和健康检查源IP段为 100.64.0.0/10
+    set_real_ip_from 100.64.0.0/10;
+    
+    # 链路上其它可信的地址
+    set_real_ip_from 112.124.159.120;
+
+    real_ip_header    X-Forwarded-For;
+    real_ip_recursive on;
+
+    # ============================================================
+    # 2. 定义公司ID来源（优先使用HTTP头，备选URL参数）
+    # ============================================================
+    map $http_x_cid $company_id {
+        default $arg_company_id;
+        # 只接受字母、数字、下划线、中划线，防止注入/拼接歧义
+        ~^[A-Za-z0-9_-]+$ $http_x_cid;
+    }
+
+    # ============================================================
+    # 3. 访问权限：公司 + 真实 IP 白名单
+    # ============================================================
+    # 注意：这里用 $remote_addr，它已经被 realip 模块替换成真实客户端 IP
+    # 拼接时加分隔符 "|"，避免 company_a + 1 和 company_a1 歧义
+    map "$company_id|$remote_addr" $valid_company_ip {
+        default 0;
+
+        # company_a 有效IP
+        "company_a|192.168.1.10" 1;
+        "company_a|192.168.1.11" 1;
+        "company_a|10.0.0.10"    1;
+
+        # company_b 有效IP
+        "company_b|172.16.0.100"  1;
+        "company_b|172.16.0.101"  1;
+        "company_b|203.0.113.100" 1;
+
+        # company_c 有效IP
+        "company_c|10.10.10.50"   1;
+        "company_c|10.10.10.51"   1;
+        "company_c|198.51.100.50" 1;
+    }
+
+    # ============================================================
+    # 4. 公共接口：根据需要增加正则加结尾锚定，避免误匹配 (不需要验证公司ID和IP的接口）
+    # ============================================================
+    map $uri $is_public_endpoint {
+        default 0;
+        ~*^/mes/api/login$                    1;
+        ~*^/mes/api/captcha$                  1;
+        ~*^/mes/api/wechat/getLoginInfo$      1;
+        ~*^/mesuat/api/login$                 1;
+        ~*^/mesuat/api/captcha$               1;
+        ~*^/mesuat/api/wechat/getLoginInfo$   1;
+
+        # 日志里看到的是 /mes-report/api/...，如果这也属于公共接口，请加上
+        # ~*^/mes-report/api/login$           1;
+        # ~*^/mes-report/api/captcha$         1;
+        # ~*^/mes-report/api/wechat/getLoginInfo$ 1;
+    }
+
+    # ============================================================
+    # 5. 日志格式：加上 XFF 和 realip_remote 便于排查
+    # ============================================================
+    log_format  custom escape=json  '客户端地址: $remote_addr \n '
+                                '客户端IP列表: $http_x_forwarded_for \n '
+                                '客户端实际IP: $http_x_real_ip \n '
+                                '原始对端: $realip_remote_addr \n '
+                                '跳转来源: $http_referer \n '
+                                '用户终端代理: $http_user_agent \n '
+                                '请求cookie: $http_cookie \n '
+                                '请求方法,URI及协议: $request \n '
+                                '请求地址: $http_host \n '
+                                '请求时间: $time_local \n '
+                                '请求方法: $request_method \n '
+                                '请求路径: $uri \n '
+                                '请求参数: $query_string \n '
+                                '请求体: $request_body \n';
+
+    access_log /var/log/nginx/access.log main;
+
+    # ============================================================
+    # 6. 业务 server（示例）
+    # ============================================================
+    server {
+        listen 80;
+        server_name demo.server.com;
+
+        # 前端静态文件
+        location / {
+            root /path/to/frontend/dist;
+            try_files $uri $uri/ /index.html;
+        }
+
+        # ============================================================
+        # 为受保护的API设置访问控制
+        # 匹配规则：/mes/api/* 或 /mes-report/api/* 开头的请求
+        # 访问控制逻辑：
+        #   1. 公共接口（如登录、验证码）直接放行
+        #   2. 非公共接口校验IP白名单，非白名单IP返回403
+        # ============================================================
+        location ~ ^/(mes|mes-report)/api/ {
+
+            # 公共接口直接放行，非公共接口校验白名单
+            if ($is_public_endpoint = 0) {
+                if ($valid_company_ip = 0) {
+                    return 403 '{"error": "Forbidden: Company ID does not match IP address"}';
+                }
+            }
+
+            # 反向代理：将请求转发到本地8080端口的后端服务
+            # 末尾的/会重写URI，去掉location匹配的部分
+            proxy_pass http://127.0.0.1:8080/;
+            
+            # 传递原始请求的Host头，让后端知道用户访问的域名
+            proxy_set_header Host              $host;
+            # 传递客户端真实IP地址
+            proxy_set_header X-Real-IP         $remote_addr;
+            # 记录完整的代理链路IP（可能经过多层代理）
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            # 传递原始协议（http或https），后端据此判断是否使用了HTTPS
+            proxy_set_header X-Forwarded-Proto $scheme;
+
+            # 将代理协议升级到HTTP/1.1（WebSocket需要）
+            proxy_http_version 1.1;
+            # 传递WebSocket升级请求头，允许HTTP连接升级为WebSocket连接
+            proxy_set_header Upgrade    $http_upgrade;
+            # 设置Connection头为upgrade，支持WebSocket协议
+            proxy_set_header Connection "upgrade";
+        }
+    }
+}
 ```
