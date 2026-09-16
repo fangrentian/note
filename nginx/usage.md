@@ -498,10 +498,19 @@ http {
 
             # 反向代理：将请求转发到本地8080端口的后端服务
             # 末尾的/会重写URI，去掉location匹配的部分
-            proxy_pass http://127.0.0.1:8080/;
+            # proxy_pass http://127.0.0.1:8080/;
+            # 测试代理到其它服务器
+            proxy_pass https://happyares.us.ci/;
+            
+            # SSL 相关配置
+            # 关键：开启 SNI，发送主机名给后端
+            proxy_ssl_server_name on;
+            # 显式指定 SNI 和证书校验名称
+            proxy_ssl_name happyares.us.ci;
             
             # 传递原始请求的Host头，让后端知道用户访问的域名
-            proxy_set_header Host              $host;
+            # proxy_set_header Host              $host;
+            proxy_set_header Host                happyares.us.ci;
             # 传递客户端真实IP地址
             proxy_set_header X-Real-IP         $remote_addr;
             # 记录完整的代理链路IP（可能经过多层代理）
@@ -519,3 +528,74 @@ http {
     }
 }
 ```
+## 测试代理到其它服务器时,遇到问题
+
+1. 502错误 `2026/09/16 09:11:59 [error] 14466#14466: *108 SSL_do_handshake() failed (SSL: error:14077410:SSL routines:SSL23_GET_SERVER_HELLO:sslv3 alert handshake failure) while SSL handshaking to upstream`
+可能原因: 配置里缺少了几个与上游 HTTPS 建立连接的关键指令，这直接导致了 TLS 握手失败。你看到的 sslv3 alert handshake failure 正是因为 Nginx 在连接 happyares.us.ci 时，没有正确发送 SNI（服务器名称指示），对方服务器不知道应该返回哪个证书，于是直接拒绝了握手;
+
+解决方法,增加SSL相关配置
+```shell
+# SSL 相关配置
+# 关键：开启 SNI，发送主机名给后端
+proxy_ssl_server_name on;
+# 显式指定 SNI 和证书校验名称
+proxy_ssl_name happyares.us.ci;
+```
+
+2. 增加SSL配置后, 502错误消失, 出现403错误
+可能原因: 配置里写的是 proxy_set_header Host $host;。这里的 $host 是你自己的 Nginx 服务器域名，而不是后端 API 的域名（happyares.us.ci）。 很多后端服务（尤其是像 Cloudflare 代理的 API）会校验 Host 头，确保请求是发给自己的。当它看到 Host不是happyares.us.ci 时，会认为请求非法，直接返回 403。
+解决方法,修改Host头
+```shell
+# proxy_set_header Host              $host;
+proxy_set_header Host                happyares.us.ci;
+```
+
+3. 可以正常访问, 但是后端 API 的域名（happyares.us.ci）接口的请求头中没有nginx中设置的x-real-ip头
+```js
+headers = {
+  host: "happyares.us.ci",
+  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0",
+  accept: "*/*",
+  "accept-encoding": "gzip, br",
+  "accept-language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7,en-GB;q=0.6",
+  "cache-control": "no-cache",
+  "cdn-loop": "cloudflare; loops=1",
+  "cf-connecting-ip": "106.15.36.61",
+  "cf-ipcountry": "CN",
+  "cf-ray": "a3bc169328aa34f3-AMS",
+  "cf-visitor": "{\"scheme\":\"https\"}",
+  "cf-warp-tag-id": "2bb58a9f-39e1-4c6b-84de-cfcdfb58482e",
+  connection: "keep-alive",
+  cookie: "acw_tc=781bad4817895209035664783ecb81801805a17d52890173677bb67bcfcc4a",
+  "eagleeye-rpcid": "0.1",
+  "eagleeye-traceid": "76b20fb617895220399978922ef7b0",
+  pragma: "no-cache",
+  referer: "https://nginx所在服务器.com/mesuat/",
+  remoteip: "118.178.15.182",
+  "sec-ch-ua": "\"Chromium\";v=\"152\", \"Not?A_Brand\";v=\"24\", \"Microsoft Edge\";v=\"152\"",
+  "sec-ch-ua-mobile": "?0",
+  "sec-ch-ua-platform": "\"Windows\"",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin",
+  "web-server-type": "nginx",
+  "wl-proxy-client-ip": "180.165.31.135",
+  "x-client-ip": "180.165.31.135",
+  "x-forwarded-cluster": "waf,",
+  "x-forwarded-for": "180.165.31.135, 118.178.15.182, 180.165.31.135,106.15.36.61",
+  "x-forwarded-proto": "https",
+  "x-sinfo": "on",
+  "x-true-ip": "180.165.31.135",
+  "x5-uuid": "13ea65c12d6556db152a639055c2dc74",
+}
+```
+原因:
+这份请求头是 后端 API 服务器（源站）看到的最终请求头，不是 Nginx 发出去的那个版本。里面有几条线索很关键：
+
+ - cdn-loop: cloudflare; loops=1：明确表示请求经过了 Cloudflare。
+
+ - cf-connecting-ip、cf-ray、cf-visitor：这些都是 Cloudflare 添加的头部。
+
+ - x-forwarded-for 的值："180.165.31.135, 118.178.15.182, 180.165.31.135,106.15.36.61" —— 这个链条非常长，说明请求经过了多层代理（你的 Nginx → Cloudflare → 后端源站），每一层都在往里追加 IP。
+
+ - x-true-ip、wl-proxy-client-ip、x-client-ip：这些是后端服务器所在的架构（可能是阿里云 WAF 或类似网关）自己添加的，它们优先使用自己的 IP 判定逻辑，而不是你传的 X-Real-IP。
