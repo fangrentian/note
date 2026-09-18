@@ -599,3 +599,183 @@ headers = {
  - x-forwarded-for 的值："180.165.31.135, 118.178.15.182, 180.165.31.135,106.15.36.61" —— 这个链条非常长，说明请求经过了多层代理（你的 Nginx → Cloudflare → 后端源站），每一层都在往里追加 IP。
 
  - x-true-ip、wl-proxy-client-ip、x-client-ip：这些是后端服务器所在的架构（可能是阿里云 WAF 或类似网关）自己添加的，它们优先使用自己的 IP 判定逻辑，而不是你传的 X-Real-IP。
+
+
+# CentOS 6.9系统下为nginx(v1.18.0)安装lua模块
+
+CentOS 6 系列已于 2020年11月30日 停止维护（End of Life, EOL）. 不过 `GetPageSpeed` 仓库为 `CentOS/RHEL 6` 提供了 `nginx-module-stream-lua` 等包。
+
+## 添加 GetPageSpeed 仓库
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# sudo yum install https://extras.getpagespeed.com/release-latest.rpm
+Loaded plugins: fastestmirror
+Setting up Install Process
+release-latest.rpm                                                                                                                                           |  38 kB     00:00     
+Examining /var/tmp/yum-root-NUNo_a/release-latest.rpm: 1:getpagespeed-extras-release-11-81.noarch
+Marking /var/tmp/yum-root-NUNo_a/release-latest.rpm to be installed
+Determining fastest mirrors
+base                                                                                                                                                         | 3.7 kB     00:00     
+extras                                                                                                                                                       | 3.4 kB     00:00     
+nginx                                                                                                                                                        | 2.9 kB     00:00     
+updates                                                                                                                                                      | 3.4 kB     00:00     
+Resolving Dependencies
+--> Running transaction check
+---> Package getpagespeed-extras-release.noarch 1:11-81 will be installed
+--> Finished Dependency Resolution
+
+Dependencies Resolved
+
+====================================================================================================================================================================================
+ Package                                                 Arch                               Version                               Repository                                   Size
+====================================================================================================================================================================================
+Installing:
+ getpagespeed-extras-release                             noarch                             1:11-81                               /release-latest                              29 k
+
+Transaction Summary
+====================================================================================================================================================================================
+Install       1 Package(s)
+
+Total size: 29 k
+Installed size: 29 k
+Is this ok [y/N]: y
+Downloading Packages:
+Running rpm_check_debug
+Running Transaction Test
+Transaction Test Succeeded
+Running Transaction
+  Installing : 1:getpagespeed-extras-release-11-81.noarch                                                                                                                       1/1 
+----------------------------------------------------------------------
+
+The GetPageSpeed repository has been installed.
+
+
+
+----------------------------------------------------------------------
+  Verifying  : 1:getpagespeed-extras-release-11-81.noarch                                                                                                                       1/1 
+
+Installed:
+  getpagespeed-extras-release.noarch 1:11-81                                                                                                                                        
+
+Complete!
+```
+
+## 确认匹配了 CentOS 6.9
+
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# yum repolist | grep getpagespeed
+Loaded plugins: fastestmirror, getpagespeed
+getpagespeed-extras        GetPageSpeed packages for Enterprise Linux 6 -   730
+getpagespeed-extras-noarch GetPageSpeed packages for Enterprise Linux 6 -   397
+```
+
+## 查看所有可用的 lua 和 njs 相关模块
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# yum list available | grep -E "nginx-module.*(lua|njs)"
+nginx-module-lua.x86_64             1.20.2.0.10.17.0.3.1-3.el6.gps
+nginx-module-lua-debuginfo.x86_64   1.20.2.0.10.17.0.3.1-3.el6.gps
+nginx-module-njs.x86_64             1.20.2+0.7.3-1.el6.gps   getpagespeed-extras
+nginx-module-njs-debuginfo.x86_64   1.20.2+0.7.3-1.el6.gps   getpagespeed-extras
+nginx-module-stream-lua.x86_64      1.18.0.0.0.8-0.3.1.el6.gps
+nginx-module-stream-lua-debuginfo.x86_64
+```
+
+系统Nginx版本是 1.18.0，因此：
+
+- nginx-module-stream-lua 是完美匹配的，因为它就是为 Nginx 1.18.0 构建的。
+- nginx-module-lua 和 nginx-module-njs 不兼容，因为它们是为 Nginx 1.20.2 构建的，与系统 1.18.0 版本不匹配。强行安装可能会导致 Nginx 无法启动或运行异常。
+
+## 安装匹配的 Lua 模块
+
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# sudo yum install nginx-module-stream-lua
+Loaded plugins: fastestmirror, getpagespeed
+Setting up Install Process
+Loading mirror speeds from cached hostfile
+Resolving Dependencies
+--> Running transaction check
+---> Package nginx-module-stream-lua.x86_64 0:1.18.0.0.0.8-0.3.1.el6.gps will be installed
+--> Processing Dependency: nginx = 1.18.0-1.el6.ngx for package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64
+--> Processing Dependency: lua-resty-core for package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64
+--> Processing Dependency: libluajit2-5.1.so.2()(64bit) for package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64
+--> Running transaction check
+---> Package lua-resty-core.noarch 0:0.1.22-3.el6 will be installed
+--> Processing Dependency: lua-resty-lrucache >= 0.8 for package: lua-resty-core-0.1.22-3.el6.noarch
+---> Package luajit2.x86_64 0:2.1-20220915.3.el6 will be installed
+---> Package nginx-module-stream-lua.x86_64 0:1.18.0.0.0.8-0.3.1.el6.gps will be installed
+--> Processing Dependency: nginx = 1.18.0-1.el6.ngx for package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64
+--> Running transaction check
+---> Package lua-resty-lrucache.noarch 0:0.11-3.el6 will be installed
+---> Package nginx-module-stream-lua.x86_64 0:1.18.0.0.0.8-0.3.1.el6.gps will be installed
+--> Processing Dependency: nginx = 1.18.0-1.el6.ngx for package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64
+--> Finished Dependency Resolution
+Error: Package: nginx-module-stream-lua-1.18.0.0.0.8-0.3.1.el6.gps.x86_64 (getpagespeed-extras)
+           Requires: nginx = 1.18.0-1.el6.ngx
+           Installed: nginx-1.18.0-2.el6.ngx.x86_64 (@nginx)
+               nginx = 1.18.0-2.el6.ngx
+           Available: nginx-1.8.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.8.0-1.el6.ngx
+           Available: nginx-1.8.1-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.8.1-1.el6.ngx
+           Available: nginx-1.10.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.10.0-1.el6.ngx
+           Available: nginx-1.10.1-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.10.1-1.el6.ngx
+           Available: nginx-1.10.2-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.10.2-1.el6.ngx
+           Available: nginx-1.10.3-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.10.3-1.el6.ngx
+           Available: nginx-1.12.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.12.0-1.el6.ngx
+           Available: nginx-1.12.1-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.12.1-1.el6.ngx
+           Available: nginx-1.12.2-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.12.2-1.el6.ngx
+           Available: nginx-1.14.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.14.0-1.el6.ngx
+           Available: nginx-1.14.1-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.14.1-1.el6.ngx
+           Available: nginx-1.14.2-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.14.2-1.el6.ngx
+           Available: nginx-1.16.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.16.0-1.el6.ngx
+           Available: nginx-1.16.1-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.16.1-1.el6.ngx
+           Available: nginx-1.18.0-1.el6.ngx.x86_64 (nginx)
+               nginx = 1.18.0-1.el6.ngx
+           Available: nginx-1.20.1-4.el6.ngx.x86_64 (getpagespeed-extras)
+               nginx = 1.20.1-4.el6.ngx
+           Available: nginx-1.20.1-20.el6.ngx.x86_64 (getpagespeed-extras)
+               nginx = 1.20.1-20.el6.ngx
+           Available: nginx-1.20.2-20.el6.ngx.x86_64 (getpagespeed-extras)
+               nginx = 1.20.2-20.el6.ngx
+           Available: nginx-1.20.2-21.el6.ngx.x86_64 (getpagespeed-extras)
+               nginx = 1.20.2-21.el6.ngx
+           Available: nginx-1.20.2-22.el6.ngx.x86_64 (getpagespeed-extras)
+               nginx = 1.20.2-22.el6.ngx
+ You could try using --skip-broken to work around the problem
+ You could try running: rpm -Va --nofiles --nodigest
+```
+
+错误的核心是版本冲突：模块要求 nginx = 1.18.0-1.el6.ngx，而你已安装的是 nginx-1.18.0-2.el6.ngx。
+两者主版本相同（都是 1.18.0），只是发布号不同（-1 vs -2）。RPM 的依赖检查要求精确匹配，所以拒绝了安装。
+
+## 版本冲突解决方案
+
+### 降级 Nginx 到 -1 版本 (未检验)
+```shell
+# 先备份 nginx 配置
+sudo cp -r /etc/nginx /etc/nginx.bak
+
+# 降级 nginx 到模块要求的版本
+sudo yum downgrade nginx-1.18.0-1.el6.ngx
+
+# 再安装模块
+sudo yum install nginx-module-stream-lua
+```
+
+### 忽略依赖强制安装（不推荐，有风险, 未检验）
+```shell
+sudo yum install --skip-broken nginx-module-stream-lua
+# 或
+sudo rpm -ivh --nodeps nginx-module-stream-lua-*.rpm
+```
