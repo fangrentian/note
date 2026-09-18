@@ -779,3 +779,147 @@ sudo yum install --skip-broken nginx-module-stream-lua
 # 或
 sudo rpm -ivh --nodeps nginx-module-stream-lua-*.rpm
 ```
+
+## 卸载getpagespeed
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# sudo yum remove getpagespeed-extras-release
+Loaded plugins: fastestmirror, getpagespeed
+Setting up Remove Process
+Resolving Dependencies
+--> Running transaction check
+---> Package getpagespeed-extras-release.noarch 1:11-81 will be erased
+--> Finished Dependency Resolution
+
+Dependencies Resolved
+
+====================================================================================================================================================================================
+ Package                                                 Arch                               Version                              Repository                                    Size
+====================================================================================================================================================================================
+Removing:
+ getpagespeed-extras-release                             noarch                             1:11-81                              @/release-latest                              29 k
+
+Transaction Summary
+====================================================================================================================================================================================
+Remove        1 Package(s)
+
+Installed size: 29 k
+Is this ok [y/N]: y
+Downloading Packages:
+Running rpm_check_debug
+Running Transaction Test
+Transaction Test Succeeded
+Running Transaction
+  Erasing    : 1:getpagespeed-extras-release-11-81.noarch                                                                                                                       1/1 
+
+================================================================
+
+Your opinion is important to us. Please provide your feedback
+regarding our repository. If there's anything wrong, we will
+fix it as soon as possible!
+
+Feedback form URL: https://forms.gle/eTvQ8RD7fhcgW9Hm8
+
+================================================================
+
+  Verifying  : 1:getpagespeed-extras-release-11-81.noarch                                                                                                                       1/1 
+
+Removed:
+  getpagespeed-extras-release.noarch 1:11-81                                                                                                                                        
+
+Complete!
+```
+
+## 检查yum依赖
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# yum list available | grep -E "nginx-module.*(lua|njs)"
+nginx-module-njs.x86_64                    1.18.0+0.5.0-1.el6.ngx        nginx  
+nginx-module-njs-debuginfo.x86_64          1.18.0+0.5.0-1.el6.ngx        nginx  
+```
+现在只显示了 njs 模块，而且来源是 nginx 仓库（官方 Nginx 源），版本是 1.18.0+0.5.0-1.el6.ngx。这说明：
+- nginx-module-njs:	njs模块，来自官方 Nginx 源（不是 GetPageSpeed）
+- 1.18.0+0.5.0:	为 Nginx 1.18.0 构建，njs 版本 0.5.0
+- nginx: 仓库名，即官方 Nginx 源
+
+这个 njs 模块与系统 Nginx 1.18.0 完全匹配，可以直接安装。
+
+## 安装njs模块
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# sudo yum install nginx-module-njs
+Loaded plugins: fastestmirror
+Setting up Install Process
+Loading mirror speeds from cached hostfile
+Resolving Dependencies
+--> Running transaction check
+---> Package nginx-module-njs.x86_64 0:1.18.0+0.5.0-1.el6.ngx will be installed
+--> Finished Dependency Resolution
+
+Dependencies Resolved
+
+====================================================================================================================================================================================
+ Package                                        Arch                                 Version                                              Repository                           Size
+====================================================================================================================================================================================
+Installing:
+ nginx-module-njs                               x86_64                               1.18.0+0.5.0-1.el6.ngx                               nginx                               1.2 M
+
+Transaction Summary
+====================================================================================================================================================================================
+Install       1 Package(s)
+
+Total download size: 1.2 M
+Installed size: 3.6 M
+Is this ok [y/N]: y
+Downloading Packages:
+nginx-module-njs-1.18.0+0.5.0-1.el6.ngx.x86_64.rpm                                                                                                           | 1.2 MB     01:08     
+Running rpm_check_debug
+Running Transaction Test
+Transaction Test Succeeded
+Running Transaction
+  Installing : nginx-module-njs-1.18.0+0.5.0-1.el6.ngx.x86_64                                                                                                                   1/1 
+----------------------------------------------------------------------
+
+The njs dynamic modules for nginx have been installed.
+To enable these modules, add the following to /etc/nginx/nginx.conf
+and reload nginx:
+
+    load_module modules/ngx_http_js_module.so;
+    load_module modules/ngx_stream_js_module.so;
+
+Please refer to the modules documentation for further details:
+http://nginx.org/en/docs/njs/
+http://nginx.org/en/docs/http/ngx_http_js_module.html
+http://nginx.org/en/docs/stream/ngx_stream_js_module.html
+
+----------------------------------------------------------------------
+  Verifying  : nginx-module-njs-1.18.0+0.5.0-1.el6.ngx.x86_64                                                                                                                   1/1 
+
+Installed:
+  nginx-module-njs.x86_64 0:1.18.0+0.5.0-1.el6.ngx                                                                                                                                  
+
+Complete!
+```
+
+## 配置njs模块
+在 /etc/nginx/nginx.conf 主上下文添加下：
+
+```shell
+# 动态模块加载指令放在这里，位于 events 和 http 块之前
+load_module modules/ngx_http_js_module.so;
+# 如需 stream 模块
+load_module modules/ngx_stream_js_module.so;
+http {
+    # 指定 njs 脚本的根目录, 这样在 js_import 时就可以使用相对路径
+    js_path "/etc/nginx/njs/";
+}
+```
+
+### 检验配置
+```shell
+[root@iZuf6f4wc8wkqghsee93d0Z ~]# nginx -t
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+```
+
+### 重启nginx
+
+
+结论: 先系统自带的, 不要一上来就喀喀喀安装`getpagespeed`或其它rpm包.
