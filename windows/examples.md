@@ -228,3 +228,24 @@ Get-AppxPackage -AllUsers| Foreach {Add-AppxPackage -DisableDevelopmentMode -Reg
 再次注销账户重新登录,查看账户设置里电子邮件和账户应该已经有删除微软账号的选项：
 
 ![](./images/5.png)
+
+
+# 运行命令
+
+## 查看安装的应用
+`shell:appsfolder`
+
+## 查看系统信息
+`msinfo32`
+
+## 查看临时文件
+`%temp%`
+
+## 查看证书
+`certmgr.msc`
+
+## 重置dns
+`ipconfig /flushdns`
+
+## 开机启动(需登录系统才能启动,只开机不登录系统,则不会启动)
+`shell:startup`,执行命令后配置启动脚本的额快捷方式
