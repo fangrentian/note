@@ -1,4 +1,4 @@
-## 个人笔记连接
+## 个人笔记链接
 
 [happyares.xyz](happyares.xyz)
 
