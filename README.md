@@ -1,5 +1,5 @@
+## 个人笔记连接
 
-## 个人笔记
 [happyares.xyz](happyares.xyz)
 
 [happyares.eu.org](happyares.eu.org)
@@ -11,3 +11,9 @@
 [happyares.ccwu.cc](happyares.ccwu.cc)
 
 [happyares.cc.cd](happyares.cc.cd)
+
+## 镜像链接
+
+[byte-sized-algorithms.vercel.app](quoteOther/byte-sized-algorithms/index.html)
+
+[protocol-explorer-alpha.vercel.app](quoteOther/protocol-explorer/index.html)
